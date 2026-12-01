@@ -8,6 +8,9 @@ services:
       DNS_SERVERS: "172.30.0.53"
       DNS_PORT: "53"
       PRESETS_FILE: /app/presets.json
+      # 端口预约：未启用自动释放时限（秒）；多组演练并行时建议把 api 扩成
+      # 单实例（不要加 --workers），预约表在进程内
+      RESERVATION_TTL_S: "30"
     ports:
       - "8000:8000"
     networks:

@@ -8,26 +8,35 @@
 - GET  /api/sites        列出预置站点
 - POST /api/probe        试连（JSON 体：site 或 host/port，timeout_ms 总超时）
 - GET  /api/probe        试连（query 参数同上，便于 curl 演示）
+- POST /api/reservations 申请双栈端口预约（不监听，启用前两族连接被拒绝）
+- GET  /api/reservations 列出当前有效预约
+- GET  /api/reservations/{id}      查询预约状态
+- POST /api/reservations/{id}/activate  在已占套接字上开启双栈监听
+- POST /api/reservations/{id}/release   按预约号关闭目标并释放端口
 """
 
 from __future__ import annotations
 
 import json
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import dns.asyncresolver
 import dns.exception
 import dns.resolver
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from engine import DnsNxdomain, DnsTimeout, HappyEyeballsProbe
+from reservations import ReservationError, ReservationManager
 
 BASE_DIR = Path(__file__).resolve().parent
 PRESETS_FILE = os.environ.get("PRESETS_FILE", str(BASE_DIR / "presets.json"))
 DNS_SERVERS = [s.strip() for s in os.environ.get("DNS_SERVERS", "").split(",") if s.strip()]
 DNS_PORT = int(os.environ.get("DNS_PORT", "53"))
+RESERVATION_TTL_S = float(os.environ.get("RESERVATION_TTL_S", "30"))
 
 
 def _load_presets() -> dict:
@@ -43,7 +52,21 @@ def _load_presets() -> dict:
 
 PRESETS = _load_presets()
 
-app = FastAPI(title="双栈试连 API", version="1.0.0")
+reservations = ReservationManager(ttl_s=RESERVATION_TTL_S)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    await reservations.shutdown()
+
+
+app = FastAPI(title="双栈试连 API", version="1.1.0", lifespan=lifespan)
+
+
+@app.exception_handler(ReservationError)
+async def _reservation_error_handler(_request: Request, exc: ReservationError):
+    return JSONResponse(status_code=exc.status_code, content=exc.payload())
 
 
 class ProbeRequest(BaseModel):
@@ -108,6 +131,10 @@ async def _run_probe(host: str, port: int, timeout_ms: int) -> dict:
     return await probe.run()
 
 
+class ReservationRequest(BaseModel):
+    port: int = Field(..., ge=1, le=65535, description="容器内要同时占住的 TCP 端口")
+
+
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
@@ -116,6 +143,37 @@ def healthz():
 @app.get("/api/sites")
 def list_sites():
     return PRESETS
+
+
+@app.post("/api/reservations", status_code=201)
+async def create_reservation(req: ReservationRequest):
+    """为 IPv4 与 IPv6 同时占住端口（只 bind 不 listen）。
+
+    任一族失败即关闭已占套接字并返回 409；30 秒（RESERVATION_TTL_S）内未启用自动释放。
+    """
+    return await reservations.reserve(req.port)
+
+
+@app.get("/api/reservations")
+async def list_reservations():
+    return await reservations.snapshot()
+
+
+@app.get("/api/reservations/{reservation_id}")
+async def get_reservation(reservation_id: str):
+    return await reservations.get(reservation_id)
+
+
+@app.post("/api/reservations/{reservation_id}/activate")
+async def activate_reservation(reservation_id: str):
+    """在预约占住的套接字上开启双栈监听；启用后 /api/probe 对 127.0.0.1 / ::1 可连通。"""
+    return await reservations.activate(reservation_id)
+
+
+@app.post("/api/reservations/{reservation_id}/release")
+async def release_reservation(reservation_id: str):
+    """演练结束：按预约号关闭监听、关闭套接字并释放端口。"""
+    return await reservations.release(reservation_id)
 
 
 @app.post("/api/probe")

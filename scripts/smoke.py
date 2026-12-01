@@ -13,10 +13,14 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 
 API = os.environ.get("API", "http://127.0.0.1:8000")
 MODE = os.environ.get("SMOKE_MODE", "docker")
+RES_PORT = int(os.environ.get("SMOKE_RESERVATION_PORT", "19100"))
+# 过期复用场景要等满 API 的预约时限（默认 30 秒），较慢，默认不跑
+SMOKE_EXPIRY = os.environ.get("SMOKE_EXPIRY", "0") == "1"
 
 RESULTS = []
 
@@ -24,6 +28,23 @@ RESULTS = []
 def check(name, cond, info=""):
     RESULTS.append((name, bool(cond)))
     print(f"{'PASS' if cond else 'FAIL'} {name}" + (f"  [{info}]" if info else ""))
+
+
+def api_call(method, path, body=None, timeout=30):
+    """返回 (status, json)；HTTP 错误码也作为正常结果返回，便于断言 409/410。"""
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(
+        API + path, data=data, method=method,
+        headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            payload = json.load(e)
+        except Exception:
+            payload = {"raw": e.read().decode(errors="replace")}
+        return e.code, payload
 
 
 def probe(**kw):
@@ -119,12 +140,127 @@ def main():
     check("literal: 直连成功", r["ok"] and r["selected"]["address"] == literal,
           json.dumps(r.get("selected")))
 
+    check_reservations()
+
     failed = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} passed")
     if failed:
         print("failed:", ", ".join(failed))
         return 1
     return 0
+
+
+def probe_fails(port, host):
+    r = probe(host=host, port=port, timeout_ms=1000)
+    check(f"预约 {port}: {host} 被拒绝", not r["ok"], f"reason={r.get('reason')}")
+
+
+def check_reservations():
+    """端口预约：冲突回滚、双栈监听核验、按号关闭、过期复用。"""
+    print()
+    port = RES_PORT
+
+    # 11. 与 API 自身已监听的端口冲突 → 409；说明冲突族与本次已释放的族
+    _, body = api_call("POST", "/api/reservations", {"port": 8000})
+    check("conflict: 8000 已在监听 → 409",
+          body.get("code") == "port_conflict", json.dumps(body, ensure_ascii=False))
+    check("conflict: 报告冲突族与已释放族",
+          bool(body.get("family")) and isinstance(body.get("released"), list),
+          json.dumps({"family": body.get("family"), "released": body.get("released")},
+                     ensure_ascii=False))
+
+    # 12. 申请双栈端口：启用前两族连接都被拒绝
+    status, resv = api_call("POST", "/api/reservations", {"port": port})
+    rid = resv.get("reservation_id")
+    check("reserve: 201 且双族已占", status == 201 and resv.get("state") == "reserved"
+          and resv.get("families", {}).get("ipv4", {}).get("status") == "bound"
+          and resv.get("families", {}).get("ipv6", {}).get("status") == "bound",
+          json.dumps(resv, ensure_ascii=False))
+    probe_fails(port, "127.0.0.1")
+    probe_fails(port, "::1")
+    _, dup = api_call("POST", "/api/reservations", {"port": port})
+    check("reserve: 同端口重复申请 409",
+          dup.get("code") == "port_conflict", json.dumps(dup, ensure_ascii=False))
+
+    # 13. 凭预约号启用 → 双栈监听，用现有 /api/probe 核验两族连通
+    status, act = api_call("POST", f"/api/reservations/{rid}/activate")
+    check("activate: 双栈监听", status == 200 and act.get("listening") is True
+          and act.get("families", {}).get("ipv4", {}).get("status") == "listening"
+          and act.get("families", {}).get("ipv6", {}).get("status") == "listening",
+          json.dumps(act, ensure_ascii=False))
+    for host, fam in (("127.0.0.1", "ipv4"), ("::1", "ipv6")):
+        r = probe(host=host, port=port, timeout_ms=1500)
+        check(f"activate: {host} 连通", r["ok"] and r["selected"]["family"] == fam,
+              json.dumps(r.get("selected"), ensure_ascii=False))
+    _, body = api_call("POST", "/api/reservations", {"port": port})
+    check("activate: 监听中重复申请 409",
+          body.get("code") == "port_conflict", json.dumps(body, ensure_ascii=False))
+
+    # 14. 演练结束按号关闭 → 两族连接重新被拒绝；旧号不能再用
+    status, rel = api_call("POST", f"/api/reservations/{rid}/release")
+    check("release: 已关闭", status == 200 and rel.get("state") == "closed"
+          and rel.get("close_reason") == "closed_by_request",
+          json.dumps(rel, ensure_ascii=False))
+    probe_fails(port, "127.0.0.1")
+    probe_fails(port, "::1")
+    for action in ("activate", "release"):
+        status, body = api_call("POST", f"/api/reservations/{rid}/{action}")
+        check(f"release: 旧预约号 {action} → 410",
+              status == 410 and body.get("code") == "reservation_closed",
+              json.dumps(body, ensure_ascii=False))
+
+    # 15. 同一端口释放后立即复用（TIME_WAIT 期间也可申请）
+    status, resv2 = api_call("POST", "/api/reservations", {"port": port})
+    rid2 = resv2.get("reservation_id")
+    check("reuse: 同端口可再次申请",
+          status == 201 and resv2.get("state") == "reserved",
+          json.dumps(resv2, ensure_ascii=False))
+    _, act2 = api_call("POST", f"/api/reservations/{rid2}/activate")
+    r4 = probe(host="127.0.0.1", port=port, timeout_ms=1500)
+    r6 = probe(host="::1", port=port, timeout_ms=1500)
+    check("reuse: 双栈重新连通", r4["ok"] and r6["ok"],
+          json.dumps(r4.get("selected"), ensure_ascii=False))
+    api_call("POST", f"/api/reservations/{rid2}/release")
+
+    if SMOKE_EXPIRY:
+        check_expiry(port + 1)
+
+
+def check_expiry(port):
+    """过期复用：A 未启用满时限 → 自动释放；同端口分给 B；旧号不能启用/关闭 B。"""
+    status, a = api_call("POST", "/api/reservations", {"port": port})
+    check("expiry: A 申请成功", status == 201, json.dumps(a))
+    rid_a = a.get("reservation_id")
+    ttl = float(a.get("ttl_s") or 30)
+    deadline = time.time() + ttl + 15
+    gone = None
+    while time.time() < deadline:
+        time.sleep(1)
+        status, body = api_call("GET", f"/api/reservations/{rid_a}")
+        if status == 410:
+            gone = body
+            break
+    check("expiry: 未启用按时自动释放", gone is not None
+          and gone.get("reservation", {}).get("state") == "expired",
+          json.dumps(gone))
+
+    status, b = api_call("POST", "/api/reservations", {"port": port})
+    check("expiry: 同端口分给新预约 B", status == 201, json.dumps(b))
+    rid_b = b.get("reservation_id")
+    for action in ("activate", "release"):
+        status, body = api_call("POST", f"/api/reservations/{rid_a}/{action}")
+        check(f"expiry: 过期号 A {action} → 410",
+              status == 410 and body.get("code") == "reservation_expired",
+              json.dumps(body))
+    status, bb = api_call("GET", f"/api/reservations/{rid_b}")
+    check("expiry: B 未受影响", status == 200 and bb.get("state") == "reserved",
+          json.dumps(bb))
+    status, act = api_call("POST", f"/api/reservations/{rid_b}/activate")
+    r4 = probe(host="127.0.0.1", port=port, timeout_ms=1500)
+    r6 = probe(host="::1", port=port, timeout_ms=1500)
+    check("expiry: B 启用后双栈连通", status == 200 and r4["ok"] and r6["ok"],
+          json.dumps(r4.get("selected")))
+    api_call("POST", f"/api/reservations/{rid_b}/release")
 
 
 if __name__ == "__main__":
