@@ -1,0 +1,34 @@
+{
+  "fast.probe.test": {
+    "A": {"addrs": ["172.30.0.10"]},
+    "AAAA": {"addrs": ["fd00:probe::10"]}
+  },
+  "slowdns.probe.test": {
+    "A": {"addrs": ["172.30.0.10"]},
+    "AAAA": {"addrs": ["fd00:probe::10"], "delay_ms": 200}
+  },
+  "slowv6.probe.test": {
+    "A": {"addrs": ["172.30.0.10"]},
+    "AAAA": {"addrs": ["fd00:probe::11"]}
+  },
+  "v4only.probe.test": {
+    "A": {"addrs": ["172.30.0.10"]},
+    "AAAA": {"addrs": []}
+  },
+  "v6only.probe.test": {
+    "A": {"addrs": []},
+    "AAAA": {"addrs": ["fd00:probe::10"]}
+  },
+  "fail6.probe.test": {
+    "A": {"addrs": ["172.30.0.10"]},
+    "AAAA": {"addrs": ["fd00:probe::53"]}
+  },
+  "allfail.probe.test": {
+    "A": {"addrs": ["172.30.0.53"]},
+    "AAAA": {"addrs": ["fd00:probe::53"]}
+  },
+  "blackhole.probe.test": {
+    "A": {"addrs": ["172.30.0.99"]},
+    "AAAA": {"addrs": ["fd00:probe::99"]}
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "fast": {
+    "host": "fast.probe.test",
+    "port": 18081,
+    "description": "本地：双栈都快（双栈目标 18081）"
+  },
+  "slowdns": {
+    "host": "slowdns.probe.test",
+    "port": 18081,
+    "description": "本地：AAAA 晚到 200ms"
+  },
+  "v4only": {
+    "host": "v4only.probe.test",
+    "port": 18081,
+    "description": "本地：仅 A"
+  },
+  "v6only": {
+    "host": "v6only.probe.test",
+    "port": 18081,
+    "description": "本地：仅 AAAA"
+  },
+  "fail6": {
+    "host": "fail6.probe.test",
+    "port": 18080,
+    "description": "本地：18080 仅监听 IPv4，v6 拒绝后补试"
+  },
+  "allfail": {
+    "host": "allfail.probe.test",
+    "port": 18099,
+    "description": "本地：18099 无人监听，两族均拒绝"
+  },
+  "blackhole": {
+    "host": "blackhole.probe.test",
+    "port": 18081,
+    "description": "本地：TEST-NET 黑洞地址"
+  },
+  "nxdomain": {
+    "host": "nxdomain.probe.test",
+    "port": 18081,
+    "description": "本地：域名不存在"
+  }
+}

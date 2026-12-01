@@ -1,0 +1,30 @@
+{
+  "fast.probe.test": {
+    "A": {"addrs": ["127.0.0.1"]},
+    "AAAA": {"addrs": ["::1"]}
+  },
+  "slowdns.probe.test": {
+    "A": {"addrs": ["127.0.0.1"]},
+    "AAAA": {"addrs": ["::1"], "delay_ms": 200}
+  },
+  "v4only.probe.test": {
+    "A": {"addrs": ["127.0.0.1"]},
+    "AAAA": {"addrs": []}
+  },
+  "v6only.probe.test": {
+    "A": {"addrs": []},
+    "AAAA": {"addrs": ["::1"]}
+  },
+  "fail6.probe.test": {
+    "A": {"addrs": ["127.0.0.1"]},
+    "AAAA": {"addrs": ["::1"]}
+  },
+  "allfail.probe.test": {
+    "A": {"addrs": ["127.0.0.1"]},
+    "AAAA": {"addrs": ["::1"]}
+  },
+  "blackhole.probe.test": {
+    "A": {"addrs": ["192.0.2.99"]},
+    "AAAA": {"addrs": ["2001:db8::99"]}
+  }
+}

@@ -1,0 +1,54 @@
+name: dualstack-probe
+
+services:
+  api:
+    build: ./app
+    environment:
+      # 直连 mockdns，保证解析行为可重现；不设置则回退系统 DNS
+      DNS_SERVERS: "172.30.0.53"
+      DNS_PORT: "53"
+      PRESETS_FILE: /app/presets.json
+    ports:
+      - "8000:8000"
+    networks:
+      probenet:
+        ipv4_address: 172.30.0.5
+        ipv6_address: "fd00:probe::5"
+    depends_on:
+      - mockdns
+      - target-fast
+      - target-slow
+
+  mockdns:
+    build: ./mockdns
+    networks:
+      probenet:
+        ipv4_address: 172.30.0.53
+        ipv6_address: "fd00:probe::53"
+
+  target-fast:
+    build: ./target
+    networks:
+      probenet:
+        ipv4_address: 172.30.0.10
+        ipv6_address: "fd00:probe::10"
+
+  # 出口加 400ms netem 延迟 → TCP 握手约 400ms，用于重现慢建连
+  target-slow:
+    build: ./target
+    environment:
+      DELAY_MS: "400"
+    cap_add:
+      - NET_ADMIN
+    networks:
+      probenet:
+        ipv4_address: 172.30.0.11
+        ipv6_address: "fd00:probe::11"
+
+networks:
+  probenet:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+        - subnet: "fd00:probe::/64"

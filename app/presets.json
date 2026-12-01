@@ -1,0 +1,47 @@
+{
+  "fast": {
+    "host": "fast.probe.test",
+    "port": 80,
+    "description": "双栈都快：IPv6 优先胜出"
+  },
+  "slowdns": {
+    "host": "slowdns.probe.test",
+    "port": 80,
+    "description": "慢解析：AAAA 晚到 200ms，50ms 宽限到点后拨 IPv4"
+  },
+  "slowv6": {
+    "host": "slowv6.probe.test",
+    "port": 80,
+    "description": "慢建连：IPv6 握手约 400ms，250ms 未连通即 IPv4 补试胜出"
+  },
+  "v4only": {
+    "host": "v4only.probe.test",
+    "port": 80,
+    "description": "仅 A 记录：确认无 AAAA 后直接 IPv4"
+  },
+  "v6only": {
+    "host": "v6only.probe.test",
+    "port": 80,
+    "description": "仅 AAAA 记录：直接 IPv6"
+  },
+  "fail6": {
+    "host": "fail6.probe.test",
+    "port": 80,
+    "description": "IPv6 端口拒绝：首拨失败立即 IPv4 补试"
+  },
+  "allfail": {
+    "host": "allfail.probe.test",
+    "port": 80,
+    "description": "两族均拒绝：全部失败并说明原因"
+  },
+  "blackhole": {
+    "host": "blackhole.probe.test",
+    "port": 80,
+    "description": "两族黑洞（无主机）：总超时"
+  },
+  "nxdomain": {
+    "host": "nxdomain.probe.test",
+    "port": 80,
+    "description": "域名不存在：DNS 失败"
+  }
+}
